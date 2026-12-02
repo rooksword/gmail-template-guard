@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Gmail Subject Guard",
+  "version": "1.0.0",
+  "description": "Warns before sending a Gmail message when its subject contains configured placeholder characters.",
+  "permissions": ["storage"],
+  "host_permissions": ["https://mail.google.com/*"],
+  "content_scripts": [
+    {
+      "matches": ["https://mail.google.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Gmail Subject Guard"
+  }
+}

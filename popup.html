@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Gmail Subject Guard</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main>
+    <h1>Gmail Subject Guard</h1>
+    <p>Stop emails being sent when the subject contains any of these characters.</p>
+    <label for="chars">Characters to block</label>
+    <input id="chars" type="text" maxlength="30" spellcheck="false" placeholder="[]">
+    <p class="hint">Default: <code>[]</code> catches either square bracket, so subjects containing <code>[case name]</code> are blocked.</p>
+    <button id="save">Save settings</button>
+    <div id="status" role="status"></div>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>
