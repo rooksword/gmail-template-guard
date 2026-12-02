@@ -63,6 +63,79 @@
     return "";
   }
 
+  function GetBodyElement(_composeRoot) {
+    const _scope = _composeRoot || document;
+
+    const _selectors = [
+        '[aria-label="Message Body"][contenteditable="true"]',
+        '[role="textbox"][contenteditable="true"]',
+        'div[contenteditable="true"].Am.Al.editable',
+        '[g_editable="true"][contenteditable="true"]'
+    ];
+
+    for (const _selector of _selectors) {
+        const _element = _scope.querySelector(_selector);
+
+        if (_element && isVisible(_element)) {
+            return _element;
+        }
+    }
+
+    return null;
+}
+
+function HighlightBody(_bodyElement) {
+  if (!_bodyElement || !blockedChars.length) return 0;
+
+  const _ranges = [];
+  let _count = 0;
+
+  const _walker = document.createTreeWalker(
+      _bodyElement,
+      NodeFilter.SHOW_TEXT
+  );
+
+  let _node;
+
+  while (_node = _walker.nextNode()) {
+      for (let _i = 0; _i < _node.textContent.length; _i++) {
+          if (blockedChars.includes(_node.textContent[_i])) {
+              const _range = document.createRange();
+
+              _range.setStart(_node, _i);
+              _range.setEnd(_node, _i + 1);
+
+              _ranges.push(_range);
+              _count++;
+          }
+      }
+  }
+
+  CSS.highlights.delete("gmail-guard");
+
+  if (_ranges.length) {
+      const _style = document.getElementById("gmail-guard-style")
+          || document.createElement("style");
+
+      _style.id = "gmail-guard-style";
+      _style.textContent = `
+          ::highlight(gmail-guard) {
+              background-color: yellow;
+              color: black;
+          }
+      `;
+
+      document.head.appendChild(_style);
+
+      CSS.highlights.set(
+          "gmail-guard",
+          new Highlight(..._ranges)
+      );
+  }
+
+  return _count;
+}
+
   function findComposeRoot(element) {
     return element?.closest?.('[role="dialog"]') ||
       element?.closest?.('.M9') ||
@@ -93,7 +166,7 @@
     return Array.from(new Set(Array.from(blockedChars).filter(char => subject.includes(char))));
   }
 
-  function showWarning(subject, matches, onSendAnyway) {
+  function showWarning(subject, matches, bodyMatches, onSendAnyway) {
     document.getElementById("gmail-subject-guard-overlay")?.remove();
 
     const overlay = document.createElement("div");
@@ -118,8 +191,14 @@
     heading.style.cssText = "font-size:20px;margin:0 0 12px;font-weight:600";
 
     const message = document.createElement("p");
-    message.textContent = `The subject still contains ${matches.map(c => `"${c}"`).join(", ")}. It may be an unreplaced template placeholder.`;
+    message.textContent = matches.length
+    ? `The subject still contains ${matches.map(c => `"${c}"`).join(", ")}. It may be an unreplaced placeholder.`
+    : "Possible unreplaced placeholders found in the message body.";
     message.style.cssText = "font-size:14px;line-height:1.5;margin:0 0 12px";
+
+    if (bodyMatches) {
+      message.textContent += `\nMessage body: ${bodyMatches} offending characters`;
+  }
 
     const subjectPreview = document.createElement("div");
     subjectPreview.textContent = subject || "(empty subject)";
@@ -149,6 +228,7 @@
     });
     document.body.append(overlay);
     send.focus();
+
   }
 
   function buttonStyle(primary) {
@@ -160,11 +240,70 @@
   }
 
   function shouldBlock(composeRoot) {
-    if (!settingsLoaded) return false;
-    const subject = getSubject(composeRoot);
-    const matches = matchingCharacters(subject);
-    return matches.length ? { subject, matches } : null;
+    if (!settingsLoaded) return null;
+
+    const _subject = getSubject(composeRoot);
+    const _matches = matchingCharacters(_subject);
+
+    const _body = GetBodyElement(composeRoot);
+    const _bodyMatches = HighlightBody(_body);
+
+    if (!_matches.length && !_bodyMatches) return null;
+
+    return {
+        subject: _subject,
+        matches: _matches,
+        bodyMatches: _bodyMatches
+    };
+}
+
+function HighlightSubject(_subjectElement) {
+  if (!_subjectElement) return;
+
+  const _subject = _subjectElement.value;
+  const _matches = matchingCharacters(_subject);
+
+  document.getElementById("gmail-subject-highlight")?.remove();
+
+  if (!_matches.length) return;
+
+  const _rect = _subjectElement.getBoundingClientRect();
+  const _style = getComputedStyle(_subjectElement);
+
+  const _overlay = document.createElement("div");
+  _overlay.id = "gmail-subject-highlight";
+
+  _overlay.style.cssText = `
+      position: fixed;
+      left: ${_rect.left}px;
+      top: ${_rect.top}px;
+      width: ${_rect.width}px;
+      height: ${_rect.height}px;
+      pointer-events: none;
+      overflow: hidden;
+      white-space: pre;
+      box-sizing: border-box;
+      padding: ${_style.padding};
+      font: ${_style.font};
+      letter-spacing: ${_style.letterSpacing};
+      z-index: 10000;
+      color: transparent;
+  `;
+
+  let _html = "";
+
+  for (const _char of _subject) {
+      if (blockedChars.includes(_char)) {
+          _html += `<span style="background:yellow;color:black">${_char}</span>`;
+      } else {
+          _html += `<span>${_char}</span>`;
+      }
   }
+
+  _overlay.innerHTML = _html;
+
+  document.body.appendChild(_overlay);
+}
 
   document.addEventListener("click", event => {
     const target = event.target instanceof Element ? event.target : event.target?.parentElement;
@@ -187,14 +326,28 @@
     if (!isSend) return;
 
     const composeRoot = findComposeRoot(button);
-    const problem = shouldBlock(composeRoot);
-    if (!problem) return;
+
+    const _subject = getSubject(composeRoot);
+    const _subjectElement = composeRoot?.querySelector('input[name="subjectbox"]');
+    HighlightSubject(_subjectElement);
+    const _subjectMatches = matchingCharacters(_subject);
+
+    const _body = GetBodyElement(composeRoot);
+    const _bodyMatches = HighlightBody(_body);
+
+    if (!_subjectMatches.length && !_bodyMatches) return;
+
+    const problem = {
+        subject: _subject,
+        matches: _subjectMatches,
+        bodyMatches: _bodyMatches
+    };
 
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
 
-    showWarning(problem.subject, problem.matches, () => {
+    showWarning(problem.subject, problem.matches, problem.bodyMatches, () => {
       bypassButtons.add(button);
       button.click();
     });
@@ -206,6 +359,7 @@
     const active = document.activeElement;
     const composeRoot = findComposeRoot(active);
     const problem = shouldBlock(composeRoot);
+
     if (!problem) return;
 
     const sendButton = findSendButton(composeRoot);
@@ -215,9 +369,18 @@
     event.stopPropagation();
     event.stopImmediatePropagation();
 
-    showWarning(problem.subject, problem.matches, () => {
+    showWarning(problem.subject, problem.matches, problem.bodyMatches, () => {
       bypassButtons.add(sendButton);
       sendButton.click();
     });
   }, true);
 })();
+
+document.addEventListener("input", event => {
+  if (
+      event.target.matches('[contenteditable="true"]') ||
+      event.target.matches('input[name="subjectbox"]')
+  ) {
+      CSS.highlights.delete("gmail-guard");
+  }
+}, true);
